@@ -29,7 +29,7 @@ public class RecommendationServiceTests : IAsyncDisposable
         _responses["movie/603/recommendations"] = Recommendations(604, 605);
         _responses["movie/604/recommendations"] = Recommendations(603, 606);
 
-        var recommendations = await CreateService().GetAsync(ContentType.Vod, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService().GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal([605L, 606L], recommendations.Select(recommendation => recommendation.TmdbId).Order());
     }
@@ -42,7 +42,7 @@ public class RecommendationServiceTests : IAsyncDisposable
         _responses["movie/603/recommendations"] = Recommendations(700, 701);
         _responses["movie/604/recommendations"] = Recommendations(702, 701);
 
-        var recommendations = await CreateService().GetAsync(ContentType.Vod, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService().GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal([701L, 702L, 700L], recommendations.Select(recommendation => recommendation.TmdbId));
         Assert.Equal(2, recommendations[0].RecommendedByCount);
@@ -59,7 +59,7 @@ public class RecommendationServiceTests : IAsyncDisposable
         await _dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
         _responses["movie/603/recommendations"] = Recommendations(700, 701, 702);
 
-        var recommendations = await CreateService().GetAsync(ContentType.Vod, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService().GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(
             [(701L, true), (702L, false)],
@@ -72,7 +72,7 @@ public class RecommendationServiceTests : IAsyncDisposable
     {
         await WatchAsync(ContentType.Series, 1399);
 
-        var recommendations = await CreateService().GetAsync(ContentType.Vod, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService().GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(recommendations);
         Assert.Empty(_tmdb.RequestedUris);
@@ -91,7 +91,7 @@ public class RecommendationServiceTests : IAsyncDisposable
             new TmdbInfo { ContentType = ContentType.Series, TmdbId = 2002 });
         await _dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        var recommendations = await CreateService().GetAsync(ContentType.Series, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService().GetAsync(ContentType.Series, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(
             [(2001L, 2, false), (2002L, 1, true)],
@@ -102,11 +102,59 @@ public class RecommendationServiceTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Get_UsesTheFortyMostRecentlyWatchedTitles_TheMostRecentWeighingTheMost()
+    {
+        // 41 movies watched, 1 being the oldest: each one is recommended its TMDB ID + 1000
+        var watched = Enumerable.Range(1, RecommendationService.SeedCount + 1).Select(tmdbId => (long)tmdbId).ToArray();
+        await WatchAsync(watched);
+        foreach (var tmdbId in watched)
+        {
+            _responses[$"movie/{tmdbId}/recommendations"] = Recommendations(tmdbId + 1000);
+        }
+
+        var recommendations = await CreateService().GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(RecommendationService.SeedCount, _tmdb.RequestedUris.Count);
+        Assert.DoesNotContain(recommendations, recommendation => recommendation.TmdbId == 1001);
+        Assert.Equal((1041L, 40), (recommendations[0].TmdbId, recommendations[0].Score));
+        Assert.Equal((1002L, 1), (recommendations[^1].TmdbId, recommendations[^1].Score));
+    }
+
+    [Fact]
+    public async Task Get_ByDefault_KeepsTheTitlesOutsideTheCatalogue()
+    {
+        await WatchAsync(603);
+        await AddToCatalogueAsync(ContentType.Vod, 2001);
+        _responses["movie/603/recommendations"] = Recommendations(700, 2001);
+
+        var recommendations = await CreateService().GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([(700L, false), (2001L, true)], recommendations.Select(recommendation => (recommendation.TmdbId, recommendation.IsInCatalogue)));
+    }
+
+    [Fact]
+    public async Task GetRecommendedTmdbIds_KeepsOnlyTheCatalogueBeforeApplyingTheLimit()
+    {
+        // 60 titles outside the catalogue rank before the 3 titles of the catalogue (same score, lower TMDB IDs first)
+        await WatchAsync(603);
+        await AddToCatalogueAsync(ContentType.Vod, 2001, 2002, 2003);
+        _responses["movie/603/recommendations"] = Recommendations([.. Enumerable.Range(1, 60).Select(tmdbId => (long)tmdbId), 2001, 2002, 2003]);
+        var service = CreateService();
+
+        var all = await service.GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
+        var tmdbIds = await service.GetRecommendedTmdbIdsAsync(ContentType.Vod, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RecommendationService.MaximumCount, all.Count);
+        Assert.DoesNotContain(all, recommendation => recommendation.IsInCatalogue);
+        Assert.Equal([2001L, 2002L, 2003L], tmdbIds.Order());
+    }
+
+    [Fact]
     public async Task Get_WithoutApiKey_DoesNotCallTmdb()
     {
         await WatchAsync(603);
 
-        var recommendations = await CreateService(apiKey: "").GetAsync(ContentType.Vod, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService(apiKey: "").GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(recommendations);
         Assert.Empty(_tmdb.RequestedUris);
@@ -120,7 +168,7 @@ public class RecommendationServiceTests : IAsyncDisposable
             { "results": [ { "id": 604, "title": "Lattice Returns", "original_title": "The Lattice Returns", "release_date": "2003-05-15", "poster_path": "/reloaded.jpg", "vote_average": 7.1, "vote_count": 1200, "genre_ids": [28, 999999] } ] }
             """;
 
-        var recommendations = await CreateService().GetAsync(ContentType.Vod, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService().GetAsync(ContentType.Vod, cancellationToken: TestContext.Current.CancellationToken);
 
         var recommendation = Assert.Single(recommendations);
         Assert.Equal(
@@ -138,7 +186,7 @@ public class RecommendationServiceTests : IAsyncDisposable
             { "results": [ { "id": 1400, "name": "Crowns", "original_name": "The Crowns", "first_air_date": "2012-04-01", "poster_path": "/crowns.jpg", "vote_average": 8.2, "vote_count": 300, "genre_ids": [10765] } ] }
             """;
 
-        var recommendations = await CreateService().GetAsync(ContentType.Series, TestContext.Current.CancellationToken);
+        var recommendations = await CreateService().GetAsync(ContentType.Series, cancellationToken: TestContext.Current.CancellationToken);
 
         var recommendation = Assert.Single(recommendations);
         Assert.Equal(
@@ -151,6 +199,7 @@ public class RecommendationServiceTests : IAsyncDisposable
     public async Task GetRecommendedTmdbIds_IsCachedUntilTheCacheIsInvalidated()
     {
         await WatchAsync(603);
+        await AddToCatalogueAsync(ContentType.Vod, 604, 605);
         _responses["movie/603/recommendations"] = Recommendations(604);
         var service = CreateService();
 
@@ -169,6 +218,8 @@ public class RecommendationServiceTests : IAsyncDisposable
     {
         await WatchAsync(603);
         await WatchAsync(ContentType.Series, 1399);
+        await AddToCatalogueAsync(ContentType.Vod, 604);
+        await AddToCatalogueAsync(ContentType.Series, 1400);
         _responses["movie/603/recommendations"] = Recommendations(604);
         _responses["tv/1399/recommendations"] = Recommendations(1400);
         var service = CreateService();
@@ -187,6 +238,7 @@ public class RecommendationServiceTests : IAsyncDisposable
     public async Task GetRecommendedTmdbIds_WhenTmdbFails_ReturnsNoRecommendationAndRetriesAfterTheFailureDuration()
     {
         await WatchAsync(603);
+        await AddToCatalogueAsync(ContentType.Vod, 604);
         var failing = true;
         var tmdb = new StubTmdbHttpClientFactory(_ => failing ? throw new HttpRequestException("TMDB is down") : Recommendations(604));
         var time = new SteppingTimeProvider();
@@ -208,6 +260,7 @@ public class RecommendationServiceTests : IAsyncDisposable
     public async Task GetRecommendedTmdbIds_WhenTheWatchHistoryChangesDuringTheFailureDuration_RetriesAtOnce()
     {
         await WatchAsync(603);
+        await AddToCatalogueAsync(ContentType.Vod, 604);
         var failing = true;
         var tmdb = new StubTmdbHttpClientFactory(_ => failing ? throw new HttpRequestException("TMDB is down") : Recommendations(604));
         var service = tmdb.CreateRecommendationService(_dbContext, _cache);
@@ -232,6 +285,13 @@ public class RecommendationServiceTests : IAsyncDisposable
             _dbContext.WatchHistory.Add(new WatchHistoryEntry { ContentType = contentType, TmdbId = tmdbId, StartedAtUtc = Day.AddHours(index) });
             await _dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
+    }
+
+    // known TMDB metadata: the movies or TV shows exposed by a source
+    private async Task AddToCatalogueAsync(ContentType contentType, params long[] tmdbIds)
+    {
+        _dbContext.TmdbInfos.AddRange(tmdbIds.Select(tmdbId => new TmdbInfo { ContentType = contentType, TmdbId = tmdbId }));
+        await _dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
     private static string Recommendations(params long[] tmdbIds)

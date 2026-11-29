@@ -35,12 +35,14 @@ public class RecommendationService(
     ILogger<RecommendationService> logger)
 {
     /// <summary>Number of the most recently watched movies or TV shows whose TMDB recommendations are requested.</summary>
-    public const int SeedCount = 20;
+    public const int SeedCount = 40;
 
+    /// <summary>Maximum number of recommended movies or TV shows; for the Xtream requests, it is applied after keeping only the catalogue.</summary>
     public const int MaximumCount = 50;
 
     /// <summary>
     /// Returns the TMDB IDs of the recommended movies (VOD) or TV shows (series) for the Xtream requests, from <see cref="TmdbIdCache"/> when available.
+    /// Only the movies or TV shows of the catalogue are kept before <see cref="MaximumCount"/> is applied, so that the titles no source exposes take no place.
     /// A TMDB failure is logged and gives no recommendation, so that the catalogue is still returned.
     /// </summary>
     public Task<IReadOnlySet<long>> GetRecommendedTmdbIdsAsync(ContentType contentType, CancellationToken cancellationToken = default)
@@ -49,9 +51,10 @@ public class RecommendationService(
     /// <summary>
     /// Returns the movies (VOD) or TV shows (series) recommended by TMDB for the most recently watched movies or TV shows (episodes count
     /// for their series), the best score first. A movie or TV show of the watch history, or excluded manually from the TMDB metadata,
-    /// is never recommended. Without <c>Tmdb:ApiKey</c>, TMDB is not called and the list is empty.
+    /// is never recommended. With <paramref name="catalogueOnly"/>, only the movies or TV shows of the catalogue (<see cref="RecommendationItem.IsInCatalogue"/>)
+    /// are kept, before <see cref="MaximumCount"/> is applied. Without <c>Tmdb:ApiKey</c>, TMDB is not called and the list is empty.
     /// </summary>
-    public async Task<IReadOnlyList<RecommendationItem>> GetAsync(ContentType contentType, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<RecommendationItem>> GetAsync(ContentType contentType, bool catalogueOnly = false, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(tmdbOptions.Value.ApiKey))
         {
@@ -101,6 +104,7 @@ public class RecommendationService(
 
         return [.. candidates.Values
             .Where(candidate => !knownInfos.GetValueOrDefault(candidate.Recommendation.Id))
+            .Where(candidate => !catalogueOnly || knownInfos.ContainsKey(candidate.Recommendation.Id))
             .OrderByDescending(candidate => candidate.Score)
             .ThenByDescending(candidate => candidate.Recommendation.VoteAverage ?? 0)
             .ThenBy(candidate => candidate.Recommendation.Id)
@@ -124,7 +128,7 @@ public class RecommendationService(
     {
         try
         {
-            var recommendations = await GetAsync(contentType, cancellationToken);
+            var recommendations = await GetAsync(contentType, catalogueOnly: true, cancellationToken);
             return recommendations.Select(recommendation => recommendation.TmdbId).ToHashSet();
         }
         catch (HttpRequestException exception)

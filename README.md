@@ -302,9 +302,9 @@ Every movie and series episode played through the proxy is recorded with its sou
 
 Movies and TV shows are recommended from the watch history of the same content type, computed on each request (nothing is stored):
 
-- the TMDB recommendations (`movie/{id}/recommendations` / `tv/{id}/recommendations`, first page, in `Tmdb:PreferredLanguage`) of the 20 most recently watched distinct movies or series (the episodes of a series count once, at their last playback) are requested; without `Tmdb:ApiKey`, the list is empty
+- the TMDB recommendations (`movie/{id}/recommendations` / `tv/{id}/recommendations`, first page, in `Tmdb:PreferredLanguage`) of the 40 most recently watched distinct movies or series (the episodes of a series count once, at their last playback) are requested; without `Tmdb:ApiKey`, the list is empty
 - a movie or series of the watch history is never recommended, nor a title whose TMDB metadata is excluded manually
-- each watched movie or series gives its recommendations a weight (20 for the most recent, down to 1); the 50 best summed weights are returned, then by vote average
+- each watched movie or series gives its recommendations a weight (40 for the most recent, down to 1); the 50 best summed weights are returned, then by vote average (the admin screen also lists the titles no source exposes)
 - a recommendation is flagged as available in the catalogue when TMDB metadata is known for it (TMDB rules are not applied)
 - `GET /api/admin/recommendations?contentType=` - the recommended movies (`Vod`, the default) or TV shows (`Series`) with their content type, title, original title, release date (first air date of a TV show), `w92` poster, vote average and count, English genre names, score, number of watched titles recommending it, and the catalogue flag; an invalid content type returns `400`
 
@@ -313,6 +313,7 @@ Movies and TV shows are recommended from the watch history of the same content t
 When `Recommendations:CategoryName` is set, the recommended movies and TV shows are exposed to the Xtream clients in a virtual category, for VOD and series (each content type with its own recommendations):
 
 - each source enables or disables it on the Sources screen (`PATCH /api/admin/sources/{id}` with `isRecommendationsCategoryEnabled`); it is enabled by default. When disabled, the category is not returned to the clients of the source, its items keep their own category (or go to the popular category), and requesting its `category_id` returns `400`
+- only the recommendations available in the catalogue are kept before the limit of 50 is applied, so that the titles no source exposes take no place in the category
 - `get_vod_categories` / `get_series_categories` return it first, with the ID `Recommendations:CategoryId`
 - `get_vod_streams` / `get_series` with all the categories (`category_id` missing, empty, or `ALL`): a recommended item is returned in the recommendations category (`category_id` and `category_ids` rewritten) instead of its own category
 - `get_vod_streams` / `get_series` with the recommendations `category_id`: the provider is called once with `category_id=ALL` and only the recommended items are returned, in the recommendations category

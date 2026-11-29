@@ -24,7 +24,7 @@ public static class RecommendationEndpoints
             });
         }
 
-        var recommendations = await recommendationService.GetAsync(type, cancellationToken);
+        var recommendations = await recommendationService.GetAsync(type, cancellationToken: cancellationToken);
         var imageBaseUrl = tmdbOptions.Value.ImageBaseUrl;
 
         return TypedResults.Ok<IReadOnlyList<AdminRecommendationDto>>(
